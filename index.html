@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Recorrido 3D — DARY (suave + fix final)</title>
+
+<!-- Three.js & GSAP -->
+<script defer src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollToPlugin.min.js"></script>
+
+<style>
+  * { box-sizing:border-box; margin:0; }
+  html, body { height:100%; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    color:#fff; background:#000; overflow-x:hidden; overscroll-behavior: none;
+  }
+  body.no-scroll { overflow: hidden; }
+
+  .scroll-wrap{ height:680vh; position:relative; }
+  .stage{ position:sticky; top:0; height:100svh; width:100vw; z-index:2; opacity:1; transition:opacity .6s ease; }
+  canvas{ display:block; width:100%; height:100%; }
+
+  .hud{
+    position:fixed; inset:0; display:grid; place-items:end center;
+    padding-bottom:8vh; z-index:3; pointer-events:none; height:100svh;
+    transition:opacity .6s ease;
+  }
+  .line{
+    opacity:0; translate:0 12px;
+    transition:opacity .5s ease, translate .5s ease;
+    font-weight:600; text-align:center; text-shadow:0 8px 38px rgba(0,0,0,.65);
+    padding:0 24px; max-width:min(900px, 92vw);
+    font-size:clamp(20px, 3.5vw, 36px);
+  }
+
+  /* Gate inicial */
+  .gate{
+    position:fixed; inset:0; z-index:9999; display:grid; place-items:center;
+    height:100svh; background:radial-gradient(900px 600px at 50% 40%, rgba(255,255,255,.06), rgba(0,0,0,.96));
+  }
+  .gate-inner{ text-align:center; max-width:680px; padding:24px; }
+  .gate h1{ font-size:clamp(24px,4vw,40px); margin-bottom:8px; }
+  .gate p{ opacity:.9; margin-bottom:18px; }
+  .gate button{
+    background:#e11d48; color:#fff; padding:14px 22px; border-radius:12px; cursor:pointer; font-weight:700; border:0;
+    box-shadow:0 10px 30px rgba(225,29,72,.35);
+  }
+  .gate button:hover{ filter:brightness(1.05); }
+
+  /* Pantalla final (PDF / Repetir) */
+  .final-screen{
+    position:fixed; inset:0; display:none; z-index:6; color:#fff;
+    background:radial-gradient(900px 600px at 50% 40%, rgba(123,0,44,.25), rgba(0,0,0,.92));
+  }
+  .final-inner{ height:100svh; display:grid; place-items:center; text-align:center; padding:24px; }
+  .btn{ cursor:pointer; border-radius:10px; padding:12px 16px; font-weight:700; border:0; }
+  .btn-primary{ background:#e11d48; color:#fff; }
+  .btn-ghost{ background:transparent; color:#fff; border:1px solid rgba(255,255,255,.25); }
+</style>
+</head>
+<body class="no-scroll">
+
+<!-- Gate -->
+<div class="gate" id="gate">
+  <div class="gate-inner">
+    <h1>🎁 Un pequeño detalle para tí</h1>
+    <p>Haz clic en “Empezar”</p>
+    <button type="button" id="startBtn">Empezar</button>
+  </div>
+</div>
+
+<!-- Textos -->
+<div class="hud" aria-hidden="true">
+  <div class="line" id="t1">Tus ojitos llenan de color mi vida.❤️</div>
+  <div class="line" id="t2">Eres mi lugar favorito, incluso cuando estoy lejos.✨</div>
+  <div class="line" id="t3">Gracias por ser quién eres y por demostrar cariño.💫</div>
+  <div class="line" id="t4">Recuerda que eres única y especial, hermosa...💕</div>
+</div>
+
+<!-- Canvas -->
+<div class="scroll-wrap">
+  <div class="stage"><canvas id="c"></canvas></div>
+</div>
+
+<!-- Pantalla final -->
+<div class="final-screen" id="finalScreen">
+  <div class="final-inner">
+    <div style="max-width:760px;">
+      <h2 style="margin:0 0 12px; font-size:clamp(26px,4vw,40px);">Para mi PRINCESA DARY ✨</h2>
+      <p style="opacity:.9; margin:0 0 20px;">GRACIAS POR EXISTIR❤️ Aquí un pequeño detallito</p>
+      <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+        <button id="btnDescargarFinal" class="btn btn-primary">Descargar PDF</button>
+        <button id="btnRepetirFinal" class="btn btn-ghost">Volver a ver</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<audio id="song" preload="auto" src="ahogado.mp3"></audio>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const $ = s => document.querySelector(s);
+  function showLine(el){ el.style.opacity = 1; el.style.translate = "0 0"; }
+  function hideLine(el){ el.style.opacity = 0; el.style.translate = "0 12px"; }
+
+  /* ---------- THREE ---------- */
+  let W = innerWidth, H = innerHeight;
+  const renderer = new THREE.WebGLRenderer({ canvas: $("#c"), antialias:true, powerPreference:"high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.setSize(W, H);
+  renderer.setClearColor(0x000000, 1);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, W/H, 0.1, 4000);
+  camera.position.set(0, 0, 10);
+
+  // Target de mira suavizado
+  const lookAtTarget = new THREE.Vector3(0,0,0);
+  function focusOn(obj, d=0.9){
+    // tween suave del punto que la cámara mira
+    gsap.to(lookAtTarget, {
+      x: obj.position.x, y: obj.position.y, z: obj.position.z,
+      duration: d, ease: "power3.inOut"
+    });
+  }
+
+  scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+  const dir = new THREE.DirectionalLight(0xffffff, 0.55);
+  dir.position.set(2,3,4);
+  scene.add(dir);
+
+  const loader = new THREE.TextureLoader();
+
+  /* Nebulosa rojo vino (opacidad original 0.45, sin billboard extra) */
+  const nebulaTex = loader.load("https://i.ibb.co/x3V9f2m/red-nebula.png");
+  const nebulaGeo = new THREE.SphereGeometry(900, 64, 64);
+  const nebulaMat = new THREE.MeshBasicMaterial({
+    map: nebulaTex, side: THREE.BackSide, transparent: true,
+    opacity: 0.45, color: new THREE.Color("#7b002c"),
+    depthWrite: false
+  });
+  const nebulaMesh = new THREE.Mesh(nebulaGeo, nebulaMat);
+  scene.add(nebulaMesh);
+
+  /* Estrellas */
+  function makeStars(count, radius, size, opacity){
+    const geom = new THREE.BufferGeometry();
+    const positions = new Float32Array(count*3);
+    for (let i=0; i<count; i++){
+      const r = radius;
+      const theta = Math.acos(THREE.MathUtils.randFloatSpread(2));
+      const phi = Math.random() * Math.PI*2;
+      positions[i*3]   = r * Math.sin(theta) * Math.cos(phi);
+      positions[i*3+1] = r * Math.sin(theta) * Math.sin(phi);
+      positions[i*3+2] = r * Math.cos(theta);
+    }
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({ color:0xffffff, size, transparent:true, opacity, depthWrite:false });
+    const pts = new THREE.Points(geom, mat);
+    pts.userData.baseOpacity = opacity;
+    return pts;
+  }
+  const starsFar  = makeStars(2600, 520, 0.05, 0.85);
+  const starsNear = makeStars(1100, 280, 0.08, 0.95);
+  scene.add(starsFar, starsNear);
+
+  /* Glow helper */
+  function makeGlowTexture(){
+    const size = 128, cvs = document.createElement('canvas'); cvs.width = cvs.height = size;
+    const ctx = cvs.getContext('2d');
+    const g = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
+    g.addColorStop(0, "rgba(255,120,160,0.9)");
+    g.addColorStop(0.35, "rgba(255,120,160,0.55)");
+    g.addColorStop(1, "rgba(255,120,160,0.0)");
+    ctx.fillStyle = g; ctx.fillRect(0,0,size,size);
+    return new THREE.CanvasTexture(cvs);
+  }
+  const glowTex = makeGlowTexture();
+
+  /* Fotos (8) + glow — carga robusta */
+  const urls = [
+    /* 🔁 Cambia estas 8 URLs por tus fotos */
+  "img/foto1.jpg",
+  "img/foto2.jpg",
+  "img/foto3.jpg",
+  "img/foto4.jpg",
+  "img/foto5.jpg",
+  "img/foto6.jpg",
+  "img/foto7.jpg",
+  "img/foto8.jpg",
+  ];
+
+  const planes = [], glows = [];
+  const group = new THREE.Group(); scene.add(group);
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+  function makePhoto(tex, targetHeight = 3.2){
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    const aspect = tex.image.width / tex.image.height;
+    const h = targetHeight, w = h * aspect;
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mat = new THREE.MeshStandardMaterial({ map:tex, roughness:0.9, metalness:0.02, transparent:true, depthWrite:false });
+    const m = new THREE.Mesh(geo, mat);
+    m.userData.baseRot = new THREE.Euler(
+      THREE.MathUtils.degToRad(THREE.MathUtils.randFloatSpread(5)),
+      THREE.MathUtils.degToRad(THREE.MathUtils.randFloatSpread(5)),
+      THREE.MathUtils.degToRad(THREE.MathUtils.randFloatSpread(2))
+    );
+    // glow hijo
+    const smat = new THREE.SpriteMaterial({ map: glowTex, transparent:true, opacity: 0.0, depthWrite:false, blending: THREE.AdditiveBlending });
+    const s = new THREE.Sprite(smat);
+    const scale = Math.max(w, h) * 1.6;
+    s.scale.set(scale, scale, 1);
+    s.position.set(0, 0, -0.01);
+    m.add(s);
+    return { mesh:m, glow:s };
+  }
+
+  const photoSpots = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(-2.6, 0.2, -1.0),
+    new THREE.Vector3(2.6, -0.2, -2.0),
+    new THREE.Vector3(0.2, 0.5, -3.0),
+    new THREE.Vector3(-2.2, -0.3, -3.6),
+    new THREE.Vector3(2.0, 0.2, -4.2),
+    new THREE.Vector3(-0.5, 0.1, -4.8),
+    new THREE.Vector3(0.8, -0.2, -5.4)
+  ];
+
+  /* Partículas “DARY” con gradiente */
+  let daryPoints;
+  function hexToRgb(hex){ const n = parseInt(hex.replace("#",""),16); return {r:(n>>16)&255,g:(n>>8)&255,b:n&255}; }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function makeTextPoints(text="DARY", { w=900, h=240, font="bold 200px sans-serif", step=6, z=-6.0, scale=0.014 } = {}){
+    const cvs = document.createElement("canvas"); cvs.width = w; cvs.height = h;
+    const ctx = cvs.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = font; ctx.fillText(text, w/2, h/2);
+    const img = ctx.getImageData(0,0,w,h).data;
+    const targets=[]; for(let y=0;y<h;y+=step){ for(let x=0;x<w;x+=step){ const a=img[(y*w+x)*4+3]; if(a>128){ targets.push(new THREE.Vector3((x-w/2)*scale,(h/2-y)*scale,z)); }}}
+    const N=targets.length, geom=new THREE.BufferGeometry(), from=new Float32Array(N*3), to=new Float32Array(N*3), col=new Float32Array(N*3);
+    const c1=hexToRgb("#7b002c"), c2=hexToRgb("#ff77aa");
+    for(let i=0;i<N;i++){
+      const r=10+Math.random()*16, th=Math.acos(THREE.MathUtils.randFloatSpread(2)), ph=Math.random()*Math.PI*2;
+      from[i*3]=r*Math.sin(th)*Math.cos(ph); from[i*3+1]=r*Math.sin(th)*Math.sin(ph); from[i*3+2]=r*Math.cos(th);
+      to[i*3]=targets[i].x; to[i*3+1]=targets[i].y; to[i*3+2]=targets[i].z;
+      const t=i/(N-1); col[i*3]=lerp(c1.r,c2.r,t)/255; col[i*3+1]=lerp(c1.g,c2.g,t)/255; col[i*3+2]=lerp(c1.b,c2.b,t)/255;
+    }
+    geom.setAttribute("position", new THREE.BufferAttribute(from,3));
+    geom.setAttribute("toPos",    new THREE.BufferAttribute(to,3));
+    geom.setAttribute("color",    new THREE.BufferAttribute(col,3));
+    const mat=new THREE.PointsMaterial({ size:0.06, transparent:true, opacity:0.0, depthWrite:false, vertexColors:true });
+    return new THREE.Points(geom, mat);
+  }
+  function animateTextIn(){
+    if(!daryPoints){ daryPoints = makeTextPoints("DARY", { step:5, z:-6.0, scale:0.014 }); scene.add(daryPoints); }
+    gsap.to(daryPoints.material, { opacity: 1, duration: 1.0, ease: "power2.out" });
+    const pos=daryPoints.geometry.getAttribute("position"), to=daryPoints.geometry.getAttribute("toPos");
+    gsap.to({t:0},{ t:1, duration:1.8, ease:"power2.inOut", onUpdate(){
+      const tt=this.targets()[0].t;
+      for(let i=0;i<to.count;i++){
+        pos.array[i*3]=THREE.MathUtils.lerp(pos.array[i*3],to.array[i*3],tt);
+        pos.array[i*3+1]=THREE.MathUtils.lerp(pos.array[i*3+1],to.array[i*3+1],tt);
+        pos.array[i*3+2]=THREE.MathUtils.lerp(pos.array[i*3+2],to.array[i*3+2],tt);
+      } pos.needsUpdate=true;
+    }});
+  }
+
+  /* Loop */
+  function tick(){
+    requestAnimationFrame(tick);
+    planes.forEach((p,i)=>{ if(!p) return;
+      p.rotation.x = THREE.MathUtils.lerp(p.rotation.x, p.userData.baseRot.x + Math.sin(performance.now()*0.0006+i)*0.02, 0.08);
+      p.rotation.y = THREE.MathUtils.lerp(p.rotation.y, p.userData.baseRot.y + Math.cos(performance.now()*0.0006+i)*0.02, 0.08);
+    });
+    // estrellas parpadeo suave
+    const t = performance.now()*0.001;
+    [starsFar,starsNear].forEach((s,j)=>{ const base=s.userData.baseOpacity||0.9; s.material.opacity = base + Math.sin(t*0.6 + (j?0.7:0))*0.05; });
+    camera.lookAt(lookAtTarget);
+    renderer.render(scene, camera);
+  }
+  tick();
+
+  addEventListener('resize', () => {
+    W = innerWidth; H = innerHeight; camera.aspect = W/H; camera.updateProjectionMatrix(); renderer.setSize(W, H);
+  });
+
+  /* ---------- GSAP / ScrollTrigger ---------- */
+  gsap.registerPlugin(ScrollTrigger);
+  const song = $("#song");
+
+  function circleTargets(n, radius=4.2, z=-5.5){
+    const arr=[]; for(let i=0;i<n;i++){ const a=(i/n)*Math.PI*2 - Math.PI/2; arr.push(new THREE.Vector3(Math.cos(a)*radius, Math.sin(a)*radius, z)); } return arr;
+  }
+
+  // Carga de imágenes y animación
+  (async function init(){
+    const textures = await Promise.all(urls.map(u => new Promise(res=>loader.load(u, t=>res(t), undefined, ()=>res(null)))));
+    const valid = textures.map((tex,i)=> tex ? {tex, i} : null).filter(Boolean);
+
+    if (valid.length) {
+      valid.forEach(({tex,i}, idx) => {
+        const { mesh, glow } = makePhoto(tex);
+        mesh.position.copy(photoSpots[i] || new THREE.Vector3());
+        mesh.rotation.copy(mesh.userData.baseRot);
+        mesh.material.opacity = 0.0;
+        mesh.renderOrder = idx;
+        group.add(mesh);
+        planes.push(mesh);
+        glows.push(glow);
+      });
+    } else {
+      console.warn("No se cargó ninguna foto. Revisa las URLs.");
+    }
+
+    // Timeline
+    const tl = gsap.timeline({
+      scrollTrigger:{ trigger: ".scroll-wrap", start: "top top", end: "bottom bottom", scrub: 1.1 }
+    });
+
+    const baseWps = [
+      new THREE.Vector3(0, 0, 9.8), new THREE.Vector3(-1.2, 0.2, 8.6),
+      new THREE.Vector3(1.3, -0.1, 7.8), new THREE.Vector3(0.0, 0.3, 7.0),
+      new THREE.Vector3(-1.1, -0.2, 6.3), new THREE.Vector3(1.0, 0.2, 5.7),
+      new THREE.Vector3(-0.6, 0.1, 5.2), new THREE.Vector3(0.0, 0.0, 4.8)
+    ];
+    const waypoints = baseWps.slice(0, Math.max(planes.length, 1));
+
+    function camTo(v, d=1.0){
+      tl.to(camera.position, { x:v.x, y:v.y, z:v.z, duration:d, ease:"power3.inOut" });
+    }
+    function photoIn(i, d=0.9){ tl.to(planes[i].material, { opacity:1, duration:d, ease:"power2.out" }); }
+    function textShow(el){ tl.call(()=>showLine(el), [], "<"); }
+    function textHide(el){ tl.call(()=>hideLine(el), [], ">-0.3"); }
+
+    // Recorrido por fotos (enfoque SUAVE con focusOn)
+    for (let i=0; i<planes.length; i++){
+      camTo(waypoints[i] || waypoints[waypoints.length-1], 1.05);
+      tl.call(()=>focusOn(planes[i], 0.8)); // 👈 suaviza el centrado
+      photoIn(i, 0.9);
+      if (i < 4) { textShow($("#t"+(i+1))); textHide($("#t"+(i+1))); }
+    }
+
+    // Final: fotos al círculo + glow + DARY
+    if (planes.length){
+      const circle = circleTargets(planes.length, 4.2, -5.5);
+      tl.to(planes.map(p=>p.position), {
+        x:(_,i)=>circle[i].x, y:(_,i)=>circle[i].y, z:(_,i)=>circle[i].z,
+        duration:1.5, ease:"power2.inOut", stagger:{ each: 0.035, from:"center" }
+      }, "letters");
+
+      tl.call(()=>{
+        glows.forEach((g, i) => {
+          g.material.opacity = 0; g.scale.set(g.scale.x*0.8, g.scale.y*0.8, 1);
+          gsap.to(g.material, { opacity: 0.7, duration: 0.9, ease: "power2.out", delay: i*0.03 });
+          gsap.to(g.scale, { x: g.scale.x*1.15, y: g.scale.y*1.15, duration: 1.2, yoyo: true, repeat: 1, ease: "sine.inOut", delay: i*0.03 });
+        });
+      }, null, "letters+=0.2");
+
+      // Cámara: pullback y centra letras (con easing)
+      tl.call(()=>{
+        gsap.to(camera.position, { x:0, y:0.1, z:12.5, duration:1.6, ease:"power3.inOut" });
+        gsap.to(lookAtTarget, { x:0, y:0, z:-6, duration:1.2, ease:"power3.inOut" });
+      }, null, "letters+=0.1");
+    }
+
+    // Formar “DARY”
+    tl.call(()=>{ animateTextIn(); }, null, "letters+=0.3");
+
+    // Cambiar a pantalla final (apagar HUD/Canvas y mostrar PDF/Replay)
+    function showFinalScreen(){
+      const hud = document.querySelector('.hud');
+      const stage = document.querySelector('.stage');
+      if (hud) gsap.to(hud, { opacity: 0, duration: 0.6, onComplete:()=>{ hud.style.display = 'none'; }});
+      if (stage) gsap.to(stage, { opacity: 0, duration: 0.6, onComplete:()=>{ stage.style.display = 'none'; }});
+      const fs = document.getElementById('finalScreen');
+      fs.style.display = 'block';
+      gsap.fromTo(fs, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' });
+    }
+
+    tl.call(showFinalScreen, null, "letters+=1.5"); // principal
+
+    // Fallback: si el usuario llega al final del scroll, muestra la pantalla final
+    ScrollTrigger.create({
+      trigger: ".scroll-wrap",
+      start: "top top",
+      end: "bottom bottom",
+      onLeave: showFinalScreen, // por si acaso
+      once: true
+    });
+
+    // Música al 90%
+    ScrollTrigger.create({
+      trigger: ".scroll-wrap", start: "90% bottom", once: true,
+      onEnter: () => { if (canPlay) song.play(); }
+    });
+
+    // ✅ listo: habilita scroll y refresca medidas
+    document.body.classList.remove('no-scroll');
+    gsap.delayedCall(0, () => ScrollTrigger.refresh());
+  })();
+
+  /* ---------- Gate ---------- */
+  let canPlay = false;
+  const startBtn = document.getElementById('startBtn');
+  startBtn.addEventListener("click", async ()=>{
+    document.getElementById("gate").style.display = "none";
+    try{ await song.play(); song.pause(); song.currentTime = 0; canPlay = true; }
+    catch(e){ canPlay = false; }
+  });
+  document.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' && $("#gate").style.display !== 'none'){ startBtn.click(); } });
+
+  /* ---------- Final: PDF / Repetir ---------- */
+function descargarPDF(){
+  const link = document.createElement("a");
+  link.href = "amor.pdf";        // tu PDF junto a index.html
+  link.download = "amor.pdf";    // nombre de descarga (opcional)
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+document.getElementById('btnDescargarFinal').addEventListener('click', descargarPDF);
+
+document.getElementById('btnRepetirFinal').addEventListener('click', ()=>{
+  const fs = document.getElementById('finalScreen');
+  gsap.to(fs, { opacity: 0, duration: 0.4, onComplete: () => { fs.style.display = 'none'; }});
+  const hud = document.querySelector('.hud');
+  const stage = document.querySelector('.stage');
+  if (hud)   { hud.style.display = 'grid'; hud.style.opacity = 1; }
+  if (stage) { stage.style.display = 'block'; stage.style.opacity = 1; }
+  gsap.to(window, { scrollTo: { y: 0 }, duration: 1 });
+});
+
+
+});
+</script>
+</body>
+</html>
